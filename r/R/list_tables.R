@@ -10,7 +10,7 @@
 #' list_tables("ukb_ppp")
 #' }
 #'
-#' @export
+#' @keywords internal
 list_tables <- function(namespace = NULL) {
   if (is.null(namespace)) {
     return(names(get_manifest()))

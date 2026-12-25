@@ -16,7 +16,7 @@
 #'   collect()
 #' }
 #'
-#' @export
+#' @keywords internal
 load_table <- function(name) {
   manifest <- get_manifest()
   if (!name %in% names(manifest)) {

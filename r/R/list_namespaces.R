@@ -8,7 +8,7 @@
 #' list_namespaces()
 #' }
 #'
-#' @export
+#' @keywords internal
 list_namespaces <- function() {
   names(get_namespaces())
 }

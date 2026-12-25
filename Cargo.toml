@@ -1,0 +1,9 @@
+[workspace]
+members = ["fixtures/probe", "rust", "cli", "python"]
+default-members = ["fixtures/probe", "rust", "cli"]
+resolver = "3"
+
+[workspace.package]
+version = "3.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"

@@ -20,3 +20,10 @@ wheels/
 # Local-only (not for the public repo)
 CLAUDE.md
 plans/
+
+/target/
+/r/src/*.o
+/r/src/*.so
+/python/src/bedrock_bio/_native*.so
+/python/src/bedrock_bio/_native*.pyd
+/r/src/rust/target/

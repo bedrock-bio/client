@@ -1,0 +1,10 @@
+RUST_LIB = rust/target/release/libbedrock_bio_r.a
+PKG_LIBS = $(RUST_LIB)
+
+all: $(SHLIB)
+
+$(SHLIB): $(RUST_LIB)
+
+.PHONY: $(RUST_LIB)
+$(RUST_LIB):
+	cargo build --locked --release --manifest-path rust/Cargo.toml --target-dir rust/target -p bedrock-bio-r

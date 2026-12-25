@@ -29,3 +29,4 @@ load_table("dbsnp.variants") |>
 }
 
 }
+\keyword{internal}

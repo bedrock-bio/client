@@ -25,3 +25,4 @@ describe_table("ukb_ppp.pqtls")$name
 }
 
 }
+\keyword{internal}

@@ -10,89 +10,21 @@ datasets. Tables support predicate pushdown and projection to the cloud
 storage backend, enabling quick, iterative access to otherwise massive,
 unwieldy tables.
 
-`bedrockbio` consists of five user-facing functions:
+## Open preview in 3.0.0
 
-- `list_namespaces()`: returns a character vector of available namespace
-  (data source) identifiers
-- `describe_namespace("<name>")`: returns a namespace's name, citation,
-  license, context, and its tables
-- `list_tables(namespace)`: returns a character vector of table identifiers,
-  optionally filtered to one namespace
-- `describe_table("<name>")`: returns a table's context, column definitions,
-  and partition columns (with their allowed values)
-- `load_table("<name>")`: returns a lazily-evaluated data frame for a table
-
-`dplyr` verbs (`filter`, `select`) can be used on the data frame returned by
-`load_table` to push down row filters and column selections to the storage
-backend. Filtering on the partition columns returned by `describe_table`
-gives the fastest reads. Data downloaded during a session is cached locally, so
-repeated or refined queries in the same R session are much faster than the
-first. Don't use the package from forked processes (`parallel::mclapply()`,
-`future::multicore`): DuckDB connections can't be shared across a fork. Use
-separate R sessions instead (for example `future::multisession`).
-
-## Installation
-
-Install from [CRAN](https://cran.r-project.org/):
+These examples use synthetic tables. The live discovery format remains provisional. Run only trusted SELECT statements. SQL runs locally and can access files and the network. Queries return lazy dbplyr tables on one private connection.
 
 ```r
-install.packages("bedrockbio")
+bedrockbio::context("open.example.genes")
+bedrockbio::query("SELECT * FROM open.example.genes") |>
+  dplyr::filter(taxon_id == 9606L) |>
+  dplyr::select(id) |>
+  dplyr::collect()
 ```
 
-Or install the current development version from
-[GitHub](https://github.com/bedrock-bio/bedrock-bio-client):
+## Development build
 
-```r
-# install.packages("pak")
-pak::pak("bedrock-bio/bedrock-bio-client/r")
-```
-
-The R package supports macOS and Linux only: the DuckDB `iceberg` extension
-has no MinGW build, so it cannot load on R for Windows. Windows users can use
-the [Python client](https://pypi.org/project/bedrock-bio/) instead, which works
-on all platforms.
-
-## Examples
-
-Load the package (and `dplyr` for downstream data frame manipulation):
-
-```r
-library(bedrockbio)
-library(dplyr)
-```
-
-List available tables:
-
-```r
-list_tables()
-```
-
-Describe a table to see its metadata, citation, and columns:
-
-```r
-describe_table("ukb_ppp.pqtls")
-```
-
-Lazily load a table, filter on partition columns (for fastest reads), select
-columns, and collect the relevant subset into an in-memory data frame:
-
-```r
-df <- load_table("ukb_ppp.pqtls") |>
-  filter(
-    ancestry == "EUR",
-    protein_id == "A0FGR8",
-    panel == "Inflammation"
-  ) |>
-  select(
-    chromosome,
-    position,
-    effect_allele,
-    other_allele,
-    beta,
-    neg_log_10_p_value
-  ) |>
-  collect()
-```
+From the repository root, run `R CMD build r` and then `R CMD INSTALL bedrockbio_3.0.0.tar.gz`. The native binding requires Rust and Cargo.
 
 ## Dataset Requests
 

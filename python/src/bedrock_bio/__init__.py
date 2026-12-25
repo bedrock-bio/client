@@ -1,17 +1,6 @@
-from importlib.metadata import version
+from importlib.metadata import version as _version
 
-__version__ = version("bedrock-bio")
+from ._open import context, query
 
-from .describe_namespace import describe_namespace
-from .describe_table import describe_table
-from .list_namespaces import list_namespaces
-from .list_tables import list_tables
-from .load_table import load_table
-
-__all__ = [
-    "describe_namespace",
-    "describe_table",
-    "list_namespaces",
-    "list_tables",
-    "load_table",
-]
+__version__ = _version("bedrock-bio")
+__all__ = ["context", "query"]

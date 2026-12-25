@@ -1,6 +1,6 @@
 [project]
 name = "bedrock_bio"
-version = "3.0"
+version = "3.0.0"
 description = "Efficiently access the 'Bedrock Bio' library of open-access computational biology datasets."
 readme = "README.md"
 authors = [
@@ -31,8 +31,12 @@ Repository = "https://github.com/bedrock-bio/bedrock-bio-client"
 Issues = "https://github.com/bedrock-bio/bedrock-bio-client/issues"
 
 [build-system]
-requires = ["uv_build>=0.9.8,<0.12.0"]
-build-backend = "uv_build"
+requires = ["maturin>=1.10,<2"]
+build-backend = "maturin"
+
+[tool.maturin]
+python-source = "src"
+module-name = "bedrock_bio._native"
 
 [dependency-groups]
 dev = [

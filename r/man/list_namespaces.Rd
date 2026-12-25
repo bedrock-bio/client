@@ -19,3 +19,4 @@ list_namespaces()
 }
 
 }
+\keyword{internal}

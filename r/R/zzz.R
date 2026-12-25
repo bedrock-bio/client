@@ -14,6 +14,9 @@ set_host_urls <- function() {
 }
 
 .onUnload <- function(libpath) {
+  if (!is.null(pkg$open_conn)) {
+    DBI::dbDisconnect(pkg$open_conn, shutdown = TRUE)
+  }
   if (!is.null(pkg$conn)) {
     DBI::dbDisconnect(pkg$conn, shutdown = TRUE)
   }

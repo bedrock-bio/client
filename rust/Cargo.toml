@@ -1,0 +1,22 @@
+[package]
+name = "bedrock-bio"
+version.workspace = true
+edition.workspace = true
+description = "Discover and query Bedrock Bio Open tables with local DuckDB"
+repository = "https://github.com/bedrock-bio/client"
+license.workspace = true
+
+[features]
+default = ["native"]
+bindings = []
+native = ["dep:duckdb", "dep:self_cell"]
+
+[dependencies]
+duckdb = { version = "=1.20001.0", optional = true }
+self_cell = { version = "1", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = "3.6"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(bb_fixture)'] }

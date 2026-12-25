@@ -12,7 +12,7 @@
 #' describe_table("ukb_ppp.pqtls")$name
 #' }
 #'
-#' @export
+#' @keywords internal
 describe_table <- function(name) {
   manifest <- get_manifest()
   if (!name %in% names(manifest)) {

@@ -11,7 +11,7 @@
 #' describe_namespace("ukb_ppp")$tables
 #' }
 #'
-#' @export
+#' @keywords internal
 describe_namespace <- function(name) {
   namespaces <- get_namespaces()
   if (!name %in% names(namespaces)) {

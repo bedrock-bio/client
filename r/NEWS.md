@@ -1,10 +1,8 @@
-# bedrockbio 3.0
+# bedrockbio 3.0.0
 
-* **Requires DuckDB 2.0 (breaking).** `duckdb (>= 2.0.0)`.
-* The client's DuckDB connection now stores its extensions in the package's
-  cache directory (`tools::R_user_dir("bedrockbio", "cache")`). This silences
-  DuckDB 2.0's storage notice and avoids re-downloading extensions every
-  session.
+* Discover Open data with `context()`.
+* Run one trusted local SELECT with `query()` and receive a lazy dbplyr table.
+* Requires DuckDB 2.0 or later.
 
 # bedrockbio 2.0.0
 
