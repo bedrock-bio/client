@@ -5,7 +5,6 @@ on:
     types: [published]
 
 jobs:
-  # Gate the release on the client working against the live prod data backend.
   test-prod:
     name: python-test-prod
     runs-on: ubuntu-latest
@@ -21,7 +20,7 @@ jobs:
           python-version: "3.14"
           working-directory: python
           enable-cache: true
-      - name: run-tests-against-prod
+      - name: run-tests
         run: uv run pytest tests/
 
   publish-prod:

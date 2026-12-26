@@ -1,15 +1,4 @@
-# bedrock-bio
-
-Open-Access Computational Biology Datasets
-
-## Description
-
-Efficiently access a curated library of open-access computational biology 
-datasets. Datasets support predicate pushdown and projection to the cloud 
-storage backend, enabling quick, iterative access to otherwise massive, 
-unwieldy datasets.
-
-## Open client 3.0.0 development preview
+# Bedrock Bio Open client 3.0.0 development preview
 
 Use `context` to discover data and `query` to run one trusted DuckDB SELECT locally. SQL has access to local files and the network. The Open catalog is read-only. The examples use synthetic tables. Live table access and the publisher's discovery format still need verification.
 
@@ -37,7 +26,7 @@ The CLI displays up to 20 rows in query order and checks for a 21st row. This bo
 
 ### Development
 
-All four interfaces use version 3.0.0. From this checkout, build the Python wheel with `cd python && uv build`. Build the R source archive with `R CMD build r` from the workspace root. The R source tree links to the shared Rust crate and R copies it into the archive. R installation currently requires Cargo with access to its dependencies. See the [local verification steps](fixtures/README.md#phase-4--installed-interfaces).
+All four interfaces use version 3.0.0. From this checkout, build the Python wheel with `cd python && uv build`. Build the R source archive with `R CMD build r` from the workspace root. The R source tree links to the shared Rust crate and R copies it into the archive. R installation currently requires Cargo with access to its dependencies. See the [local verification steps](fixtures/README.md).
 
 See [bedrock.bio](https://bedrock.bio) for the dataset catalog, usage, and
 guidance on choosing an access method.
@@ -45,4 +34,4 @@ guidance on choosing an access method.
 ## Dataset Requests
 
 To request the addition of a new dataset to the library, open an
-[issue](https://github.com/bedrock-bio/bedrock-bio-client/issues).
+[issue](https://github.com/bedrock-bio/client/issues).

@@ -41,5 +41,5 @@ else:
 try:
     bb.query(sql).fetchall()
 except duckdb.HTTPException:
-    pass  # Fixture fails one reattachment with HTTP 503.
+    pass
 assert bb.query(sql).fetchall() == [(1,), (2,)]

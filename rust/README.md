@@ -31,11 +31,4 @@ cargo test --locked --workspace
 cargo test --locked -p bedrock-bio --no-default-features --features bindings
 ```
 
-The default feature enables native Rust execution. The second build exposes context and internal setup SQL for future language bindings without linking DuckDB. For the end-to-end test, follow the Phase 1 setup in `fixtures/README.md`, activate its Python environment so `python3` finds the dependencies, and set `BB_EXT` to the extension root. No R installation is needed for this test.
-
-```sh
-AWS_ACCESS_KEY_ID=fixture_dummy AWS_SECRET_ACCESS_KEY=fixture_dummy AWS_SESSION_TOKEN=fixture_dummy \
-  cargo test --locked -p bedrock-bio local_rest -- --ignored --nocapture
-```
-
-The test uses loopback HTTP and path-style objects. It disables HTTP retries to exercise individual status codes. Production uses HTTPS, virtual-host addressing and DuckDB's retry defaults. Test routing is compiled only into the unit test binary.
+The default feature enables native Rust execution. Python and R use the bindings feature for discovery and setup SQL without linking DuckDB. See the [local integration tests](../fixtures/README.md) to exercise all four interfaces against synthetic Iceberg tables.

@@ -1,5 +1,4 @@
-//! Provisional discovery format. Never use these documents to bind SQL.
-use crate::{Error, OPEN};
+use crate::Error;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -92,10 +91,15 @@ impl Cache {
         name: Option<&str>,
         mut fetch: impl FnMut(&str) -> Result<Vec<u8>, Error>,
     ) -> Result<Context, Error> {
-        let parts: Vec<_> = name.into_iter().flat_map(|s| s.split('.')).collect();
-        if parts.len() > 3
-            || parts.first().is_some_and(|s| *s != "open")
-            || !parts.iter().all(|s| identifier(s))
+        let scope = name.unwrap_or("open");
+        let mut parts = scope.split('.');
+        let catalog = parts.next();
+        let namespace = parts.next();
+        let table = parts.next();
+        if catalog != Some("open")
+            || namespace.is_some_and(|s| !identifier(s))
+            || table.is_some_and(|s| !identifier(s))
+            || parts.next().is_some()
         {
             return Err(Error::InvalidName);
         }
@@ -117,7 +121,7 @@ impl Cache {
             self.index = Some((Instant::now(), index));
         }
         let namespaces = &self.index.as_ref().unwrap().1.namespaces;
-        let Some(ns) = parts.get(1) else {
+        let Some(ns) = namespace else {
             return Ok(if name.is_none() {
                 Context::Root {
                     namespaces: namespaces.keys().cloned().collect(),
@@ -131,8 +135,8 @@ impl Cache {
                 }
             });
         };
-        let entry = namespaces.get(*ns).ok_or(Error::UnknownContext)?;
-        if parts.get(2).is_some_and(|t| !entry.tables.contains_key(*t)) {
+        let entry = namespaces.get(ns).ok_or(Error::UnknownContext)?;
+        if table.is_some_and(|t| !entry.tables.contains_key(t)) {
             return Err(Error::UnknownContext);
         }
         let key = &entry.context;
@@ -144,8 +148,6 @@ impl Cache {
             {
                 return Err(Error::InvalidDocument);
             }
-            // Some publishers put partition hints only in the index.
-            // Keep physical locations and snapshot IDs out of query setup.
             for (name, details) in &mut doc.tables {
                 let metadata = &entry.tables[name];
                 if details.get("partition_fields").is_none()
@@ -156,22 +158,22 @@ impl Cache {
             }
             self.documents.insert(key.clone(), doc);
         }
-        let tables = &self.documents[key].tables;
+        let doc = &self.documents[key];
         let source = entry.source.clone();
-        let interpretation = self.documents[key].interpretation.clone();
-        let name = parts.join(".");
-        match parts.get(2) {
+        let interpretation = doc.interpretation.clone();
+        let name = scope.to_owned();
+        match table {
             Some(t) => Ok(Context::Table {
                 name,
                 source,
                 interpretation,
-                details: tables.get(*t).ok_or(Error::InvalidDocument)?.clone(),
+                details: doc.tables[t].clone(),
             }),
             None => Ok(Context::Namespace {
                 name,
                 source,
                 interpretation,
-                tables: tables.clone(),
+                tables: doc.tables.clone(),
             }),
         }
     }
@@ -185,12 +187,7 @@ fn fetch(key: &str) -> Result<Vec<u8>, Error> {
             .build()
             .into()
     });
-    let url = format!("{OPEN}/{key}");
-    #[cfg(any(bb_fixture, all(test, feature = "native")))]
-    let url = match crate::fixture_ports() {
-        Some((_, rest)) => format!("http://127.0.0.1:{rest}/{key}"),
-        None => url,
-    };
+    let url = format!("{}/{key}", crate::open_url());
     let mut response = HTTP.get(url).call().map_err(|e| match e {
         ureq::Error::StatusCode(404) => Error::DiscoveryUnavailable,
         ureq::Error::StatusCode(code) => Error::Service(code),
@@ -207,8 +204,6 @@ fn fetch(key: &str) -> Result<Vec<u8>, Error> {
         .map_err(|_| Error::DiscoveryUnavailable)
 }
 
-/// Discover Open namespaces or inspect a qualified name, independently of DuckDB.
-/// The index and namespace formats are provisional pending publication.
 pub fn context(name: Option<&str>) -> Result<Context, Error> {
     static CACHE: Mutex<Cache> = Mutex::new(Cache {
         index: None,

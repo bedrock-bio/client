@@ -341,14 +341,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "binding-probe"
-version = "0.0.0"
-dependencies = [
- "duckdb",
- "serde_json",
-]
-
-[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

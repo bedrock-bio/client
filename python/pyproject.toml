@@ -27,8 +27,8 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://bedrock.bio"
-Repository = "https://github.com/bedrock-bio/bedrock-bio-client"
-Issues = "https://github.com/bedrock-bio/bedrock-bio-client/issues"
+Repository = "https://github.com/bedrock-bio/client"
+Issues = "https://github.com/bedrock-bio/client/issues"
 
 [build-system]
 requires = ["maturin>=1.10,<2"]
@@ -40,7 +40,6 @@ module-name = "bedrock_bio._native"
 
 [dependency-groups]
 dev = [
-    "pyarrow>=26.0.1",
     "pytest>=8.4.2",
     "ruff>=0.17.6",
 ]

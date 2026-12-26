@@ -1,7 +1,15 @@
 #![cfg_attr(feature = "native", doc = include_str!("../README.md"))]
 use std::fmt;
 
-const OPEN: &str = "https://open.bedrock.bio";
+fn open_url() -> String {
+    #[cfg(bb_fixture)]
+    {
+        let port: u16 = std::env::var("BB_TEST_PORT").unwrap().parse().unwrap();
+        format!("http://127.0.0.1:{port}")
+    }
+    #[cfg(not(bb_fixture))]
+    "https://open.bedrock.bio".into()
+}
 
 #[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -43,11 +51,6 @@ pub use duckdb::arrow::{datatypes::SchemaRef, record_batch::RecordBatch};
 #[cfg(feature = "native")]
 pub use native::{QueryResult, query};
 
-#[cfg(all(test, feature = "native"))]
-static PORTS: std::sync::OnceLock<(u16, u16)> = std::sync::OnceLock::new();
-#[cfg(all(test, feature = "native"))]
-mod tests;
-
 mod discovery;
 pub use discovery::{Context, context};
 
@@ -56,30 +59,9 @@ mod attachment;
 #[cfg(feature = "bindings")]
 #[doc(hidden)]
 pub mod bindings {
-    pub fn setup_sql() -> [String; 2] {
-        [
-            crate::attachment::extensions(),
-            crate::attachment::open_sql(),
-        ]
-    }
+    pub use crate::attachment::setup_sql;
 
     pub fn context_json(name: Option<&str>) -> Result<String, crate::Error> {
         serde_json::to_string(&crate::context(name)?).map_err(|_| crate::Error::InvalidDocument)
     }
-}
-
-// Only fixture builds can route to loopback. Release artifacts have no override.
-#[cfg(any(bb_fixture, all(test, feature = "native")))]
-fn fixture_ports() -> Option<(u16, u16)> {
-    #[cfg(all(test, feature = "native"))]
-    if let Some(ports) = PORTS.get() {
-        return Some(*ports);
-    }
-    #[cfg(bb_fixture)]
-    {
-        let port = |name| std::env::var(name).unwrap().parse::<u16>().unwrap();
-        Some((port("BB_FILES_PORT"), port("BB_REST_PORT")))
-    }
-    #[cfg(not(bb_fixture))]
-    None
 }

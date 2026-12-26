@@ -29,4 +29,4 @@ From the repository root, run `R CMD build r` and then `R CMD INSTALL bedrockbio
 ## Dataset Requests
 
 To request the addition of a new table to the library, open an
-[issue](https://github.com/bedrock-bio/bedrock-bio-client/issues).
+[issue](https://github.com/bedrock-bio/client/issues).

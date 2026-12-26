@@ -5,7 +5,6 @@ on:
     types: [published]
 
 jobs:
-  # Gate the release on R CMD check (which runs the suite) against live prod.
   check-prod:
     name: r-check-prod
     runs-on: ubuntu-latest

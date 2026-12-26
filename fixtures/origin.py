@@ -1,33 +1,49 @@
-"""Generate real Iceberg objects without an object store, and serve them on loopback."""
-
 import json
 import random
 import re
-import threading
-from contextlib import contextmanager
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import unquote, urlsplit
+from http.server import BaseHTTPRequestHandler
+from urllib.parse import unquote
 
 import pyarrow as pa
-import pyarrow.parquet as pq
 from pyiceberg.catalog.memory import InMemoryCatalog
 from pyiceberg.io.pyarrow import PyArrowFileIO
+
+KEY = "releases/v1/context/example.json"
+DOCS = {
+    "/release.json": {
+        "schema_version": 1,
+        "catalog": "open",
+        "release": "v1",
+        "namespaces": {
+            "example": {
+                "context": KEY,
+                "source": {"license": "CC0", "citation": "Synthetic"},
+                "tables": {"genes": {"partition_fields": ["taxon_id"]}},
+            }
+        },
+    },
+    "/" + KEY: {
+        "interpretation": "Synthetic records",
+        "tables": {"genes": {"grain": "One gene", "units": None}},
+    },
+}
 
 
 class LocalObjects(PyArrowFileIO):
     @staticmethod
     def parse_location(location, properties):
-        assert location.startswith(("s3://open/", "s3://plus/"))
+        assert location.startswith("s3://open/")
         return "file", "", properties["root"] + "/" + location[5:]
 
 
-def generate(root, bucket):
+def worker(root, requests, ranges):
     catalog = InMemoryCatalog(
         "fixture",
-        warehouse=f"s3://{bucket}",
+        warehouse="s3://open",
         **{"py-io-impl": "origin.LocalObjects", "root": str(root)},
     )
-    index = {"catalog": bucket, "schema_version": 1, "namespaces": {}}
+    config = {"defaults": {}, "overrides": {"prefix": "open"}}
+    documents = {"/v1/config": config, "/v1/config?warehouse=open": config}
     rng = random.Random(42)
     for namespace, ids in [("example", [1, 2, 3]), ("other", [1, 1, 4])]:
         catalog.create_namespace(namespace)
@@ -46,86 +62,82 @@ def generate(root, bucket):
         with table.update_spec() as update:
             update.add_identity("taxon_id")
         table.append(data)
-        key = table.metadata_location.removeprefix(f"s3://{bucket}/")
-        index["namespaces"][namespace] = {"tables": {"genes": {"metadata_json": key}}}
-    for n in range(98):
-        index["namespaces"]["example"]["tables"][f"unused_{n}"] = {
-            "metadata_json": f"trap/{n}.metadata.json"
+        metadata = root / table.metadata_location.removeprefix("s3://")
+        documents[f"/v1/open/namespaces/{namespace}/tables/genes"] = {
+            "metadata-location": table.metadata_location,
+            "metadata": json.loads(metadata.read_text()),
         }
-    (root / bucket / "release.json").write_text(json.dumps(index))
-    pq.write_table(pa.table({"id": [2]}), root / "local.parquet")
+    documents.update(DOCS)
 
+    fail_attach = False
 
-def anonymous(headers):
-    return all(
-        name not in headers
-        for name in ("Authorization", "X-Amz-Security-Token", "X-Fixture-Session")
-    )
-
-
-@contextmanager
-def origin(root, bucket="open", authorize=None):
-    generate(root, bucket)
-    events = []
-
-    class Handler(BaseHTTPRequestHandler):
+    class Worker(BaseHTTPRequestHandler):
         def log_message(self, *args):
             pass
 
-        def do_HEAD(self):
-            self.serve(False)
-
         def do_GET(self):
-            self.serve(True)
-
-        def serve(self, body):
-            path = unquote(urlsplit(self.path).path)
-            file = (root / path.lstrip("/")).resolve()
-            event = {
-                "method": self.command,
-                "path": path,
-                "range": self.headers.get("Range"),
-                "bytes": 0,
-            }
-            events.append(event)
+            nonlocal fail_attach
             if (
-                not (
-                    authorize(self.headers, path)
-                    if authorize
-                    else anonymous(self.headers)
-                )
-                or "?" in self.path
-                or not file.is_relative_to(root / bucket)
-                or not file.is_file()
+                "Authorization" in self.headers
+                or "X-Amz-Security-Token" in self.headers
             ):
-                event["rejected"] = True
-                self.send_error(403)
-                return
-            size = file.stat().st_size
-            start, end = 0, size - 1
-            if event["range"]:
-                match = re.fullmatch(r"bytes=(\d+)-(\d*)", event["range"])
-                start = int(match[1])
-                end = min(end, int(match[2] or end))
-                self.send_response(206)
-                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
-            else:
-                self.send_response(200)
-            self.send_header("Accept-Ranges", "bytes")
-            self.send_header("Content-Length", str(end - start + 1))
-            if body:
-                event["bytes"] = end - start + 1
-            self.end_headers()
-            if body:
-                with file.open("rb") as f:
-                    f.seek(start)
-                    self.wfile.write(f.read(event["bytes"]))
+                requests.append("credentials")
+                return self.send_error(403)
 
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        try:
-            yield f"127.0.0.1:{server.server_port}", events
-        finally:
-            server.shutdown()
-            thread.join()
+            path = self.path
+            requests.append(path)
+            status = 200
+            if path.startswith("/open/"):
+                file = (root / unquote(path[1:])).resolve()
+                if (
+                    "?" in path
+                    or not file.is_relative_to(root / "open")
+                    or not file.is_file()
+                ):
+                    return self.send_error(403)
+                size = file.stat().st_size
+                start, end = 0, size - 1
+                if header := self.headers.get("Range"):
+                    match = re.fullmatch(r"bytes=(\d+)-(\d*)", header)
+                    start = int(match[1])
+                    end = min(end, int(match[2] or end))
+                    status = 206
+                with file.open("rb") as data:
+                    data.seek(start)
+                    body = data.read(end - start + 1)
+                if file.suffix == ".parquet":
+                    ranges.append((unquote(path), status, len(body)))
+                self.send_response(status)
+                self.send_header("Accept-Ranges", "bytes")
+                if status == 206:
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            else:
+                if path == "/v1/open/namespaces/example":
+                    fail_attach = True
+                if fail_attach and path.startswith("/v1/config"):
+                    fail_attach = False
+                    status = 503
+                elif path not in documents:
+                    status = {"busy": 429, "bad": 502, "down": 503}.get(
+                        path.split("/")[-1], 404
+                    )
+                if status == 200:
+                    body = json.dumps(documents[path]).encode()
+                else:
+                    kind = "NoSuchTableException" if status == 404 else "RESTException"
+                    body = json.dumps(
+                        {
+                            "error": {
+                                "code": status,
+                                "type": kind,
+                                "message": "Catalog request failed",
+                            }
+                        }
+                    ).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    return Worker

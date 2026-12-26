@@ -1,5 +1,3 @@
-"""Run from the workspace against installed fixture builds, never live endpoints."""
-
 import json
 import os
 import subprocess
@@ -8,35 +6,15 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 
-from origin import origin
-from phase2 import worker
+from origin import KEY, worker
 
 SQL = "SELECT id FROM open.example.genes WHERE taxon_id = 9606 ORDER BY id LIMIT 5"
 TABLE = "open.example.genes"
 BB = "target/fixture-build/debug/bb"
-PYTHON = "target/phase4/bin/python"
-KEY = "releases/v1/context/example.json"
-DOCS = {
-    "/release.json": {
-        "schema_version": 1,
-        "catalog": "open",
-        "release": "v1",
-        "namespaces": {
-            "example": {
-                "context": KEY,
-                "source": {"license": "CC0", "citation": "Synthetic"},
-                "tables": {"genes": {"partition_fields": ["taxon_id"]}},
-            }
-        },
-    },
-    "/" + KEY: {
-        "interpretation": "Synthetic records",
-        "tables": {"genes": {"grain": "One gene", "units": None}},
-    },
-}
+PYTHON = "target/fixture-python/bin/python"
 
 
-def check(env, requests, events):
+def check(env, requests, ranges):
     def run(*args, fail=False):
         result = subprocess.run(
             args, check=False, capture_output=True, text=True, env=env, timeout=60
@@ -44,8 +22,22 @@ def check(env, requests, events):
         if fail:
             assert result.returncode and result.stderr and not result.stdout, result
         elif result.returncode:
-            raise AssertionError(result.stderr)
+            raise AssertionError(result.stdout + result.stderr)
         return result.stdout.strip()
+
+    run("cargo", "test", "--locked", "-p", "bedrock-bio", "--test", "open")
+    assert requests[0].startswith("/v1/config")
+    assert sum(path.startswith("/v1/config") for path in requests) == 3, requests
+    assert requests.count("/release.json") == 1
+    assert requests.count("/" + KEY) == 1
+    assert "credentials" not in requests
+    assert not any(
+        path.startswith("/open/")
+        for path in requests[requests.index("/release.json") :]
+    )
+    requests.clear()
+    ranges.clear()
+    print("Rust passed", flush=True)
 
     assert run(BB, "--version") == "bb 3.0.0"
     assert run(BB, "context") == "open.example"
@@ -54,11 +46,25 @@ def check(env, requests, events):
         json.loads(run(BB, "context", TABLE, "--json"))["details"]["grain"]
         == "One gene"
     )
-    assert requests == ["/release.json"] * 3 + ["/" + KEY] and not events
+    assert requests == ["/release.json"] * 3 + ["/" + KEY] and not ranges
     assert "grain  One gene" in run(BB, "context", TABLE)
     requests.clear()
     assert json.loads(run(BB, "--json", "query", SQL))["rows"] == [[1], [2]]
     assert "/release.json" not in requests
+    assert ranges and all(
+        "/taxon_id=9606/" in path and status == 206 for path, status, _ in ranges
+    )
+    assert sum(size for _, _, size in ranges) < 100000
+    assert all(
+        path.startswith(
+            (
+                "/v1/config",
+                "/v1/open/namespaces/example/tables/genes",
+                "/open/example/genes/",
+            )
+        )
+        for path in requests
+    )
     for n in [0, 20, 21]:
         data = json.loads(
             run(BB, "query", f"FROM range({n}) ORDER BY range DESC", "--json")
@@ -87,10 +93,16 @@ def check(env, requests, events):
         ("Rscript", "--vanilla", "fixtures/installed.R"),
     ]:
         requests.clear()
-        events.clear()
+        ranges.clear()
         run(*command)
         assert requests[:2] == ["/release.json", "/" + KEY], requests
-        assert not any(event.get("rejected") for event in events)
+        assert "credentials" not in requests
+        assert requests.count("/release.json") == 1
+        assert requests.count("/" + KEY) == 1
+        assert ranges and all(status == 206 for _, status, _ in ranges)
+        assert all(
+            "/taxon_id=9606/" in path for path, _, _ in ranges if "/example/" in path
+        )
         print(command[0], "passed", flush=True)
 
 
@@ -98,24 +110,20 @@ if __name__ == "__main__":
     requests = []
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
-        with (
-            origin(root) as (host, events),
-            ThreadingHTTPServer(
-                ("127.0.0.1", 0), worker(root, requests, DOCS)
-            ) as server,
-        ):
+        ranges = []
+        with ThreadingHTTPServer(
+            ("127.0.0.1", 0), worker(root, requests, ranges)
+        ) as server:
             Thread(target=server.serve_forever, daemon=True).start()
             try:
                 env = dict(
                     os.environ,
-                    BB_FILES_PORT=host.split(":")[1],
-                    BB_REST_PORT=str(server.server_port),
+                    BB_TEST_PORT=str(server.server_port),
                     AWS_ACCESS_KEY_ID="fixture_dummy",
                     AWS_SECRET_ACCESS_KEY="fixture_dummy",
                     AWS_SESSION_TOKEN="fixture_dummy",
-                    HOME=str(root),
-                    R_LIBS=f"{Path('target/r4').resolve()}:{os.environ.get('R_LIBS', '')}",
+                    R_LIBS=f"{Path('target/r-test-library').resolve()}:{os.environ.get('R_LIBS', '')}",
                 )
-                check(env, requests, events)
+                check(env, requests, ranges)
             finally:
                 server.shutdown()

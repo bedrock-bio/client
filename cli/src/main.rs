@@ -1,4 +1,4 @@
-use arrow_cast::display::{ArrayFormatter, FormatOptions};
+use arrow_cast::display::array_value_to_string;
 use arrow_schema::DataType;
 use bedrock_bio as bb;
 use clap::{Parser, Subcommand};
@@ -14,8 +14,7 @@ const LIMIT: usize = 20;
     about = "Explore Bedrock Bio Open with local DuckDB"
 )]
 struct Args {
-    /// Print machine-readable JSON.
-    #[arg(long, global = true)]
+    #[arg(long, global = true, help = "Print machine-readable JSON")]
     json: bool,
     #[command(subcommand)]
     command: Command,
@@ -23,14 +22,14 @@ struct Args {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Discover namespaces or inspect open, open.namespace or open.namespace.table.
+    #[command(
+        about = "Discover namespaces or inspect open, open.namespace or open.namespace.table."
+    )]
     Context { name: Option<String> },
-    /// Preview 20 rows of a trusted SELECT. SQL can read local files.
+    #[command(about = "Preview 20 rows of a trusted SELECT. SQL can read local files.")]
     Query { sql: String },
 }
 
-// Preserve decimal scale, temporal precision and integers outside the safe
-// JSON range. Column types distinguish these strings from text values.
 fn cell(kind: &DataType, text: String) -> Value {
     match kind {
         DataType::Boolean => Value::Bool(text == "true"),
@@ -54,41 +53,49 @@ fn cell(kind: &DataType, text: String) -> Value {
     }
 }
 
-fn preview(result: bb::QueryResult) -> Result<Value, Box<dyn Error>> {
+fn print_query(sql: &str, json: bool) -> Result<(), Box<dyn Error>> {
+    let result = bb::query(sql)?;
     let fields = result.schema.fields().clone();
-    let columns: Vec<_> = fields.iter().map(|f| f.name()).collect();
-    let types: Vec<_> = fields.iter().map(|f| f.data_type().to_string()).collect();
+    let columns: Vec<_> = fields
+        .iter()
+        .map(|f| Value::String(f.name().clone()))
+        .collect();
     let mut rows = Vec::new();
     let mut truncated = false;
-    let options = FormatOptions::default();
     'batches: for batch in result {
         let batch = batch?;
-        let formats = batch
-            .columns()
-            .iter()
-            .map(|array| ArrayFormatter::try_new(array.as_ref(), &options))
-            .collect::<Result<Vec<_>, _>>()?;
         for i in 0..batch.num_rows() {
             if rows.len() == LIMIT {
                 truncated = true;
                 break 'batches;
             }
             let mut row = Vec::new();
-            for (column, format) in batch.columns().iter().zip(&formats) {
-                row.push(
-                    if column.data_type() == &DataType::Null || column.is_null(i) {
-                        Value::Null
-                    } else {
-                        let mut text = String::new();
-                        format.value(i).write(&mut text)?;
-                        cell(column.data_type(), text)
-                    },
-                );
+            for column in batch.columns() {
+                let kind = column.data_type();
+                row.push(if kind == &DataType::Null || column.is_null(i) {
+                    Value::Null
+                } else {
+                    cell(kind, array_value_to_string(column.as_ref(), i)?)
+                });
             }
             rows.push(row);
         }
     }
-    Ok(json!({"columns": columns, "types": types, "rows": rows, "truncated": truncated}))
+    if json {
+        let types: Vec<_> = fields.iter().map(|f| f.data_type().to_string()).collect();
+        println!(
+            "{}",
+            json!({"columns": columns, "types": types, "rows": rows, "truncated": truncated})
+        );
+    } else {
+        for row in std::iter::once(&columns).chain(&rows) {
+            println!("{}", row.iter().map(text).collect::<Vec<_>>().join("\t"));
+        }
+        if truncated {
+            println!("Showing the first {LIMIT} rows.");
+        }
+    }
+    Ok(())
 }
 
 fn text(value: &Value) -> String {
@@ -99,78 +106,50 @@ fn text(value: &Value) -> String {
     }
 }
 
-fn line(values: &Value) -> String {
-    values
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(text)
-        .collect::<Vec<_>>()
-        .join("\t")
-}
-
-fn run(args: Args) -> Result<(), Box<dyn Error>> {
-    match args.command {
-        Command::Query { sql } => {
-            let data = preview(bb::query(&sql)?)?;
-            if args.json {
-                println!("{data}");
-            } else {
-                println!("{}", line(&data["columns"]));
-                for row in data["rows"].as_array().unwrap() {
-                    println!("{}", line(row));
-                }
-                if data["truncated"] == true {
-                    println!("Showing the first {LIMIT} rows.");
+fn print_context(name: Option<&str>, json: bool) -> Result<(), Box<dyn Error>> {
+    let context = bb::context(name)?;
+    if json {
+        println!("{}", serde_json::to_string(&context)?);
+        return Ok(());
+    }
+    match context {
+        bb::Context::Root { namespaces } => {
+            for ns in namespaces {
+                println!("open.{ns}");
+            }
+        }
+        bb::Context::Catalog { namespaces } => {
+            for (ns, tables) in namespaces {
+                for table in tables {
+                    println!("open.{ns}.{table}");
                 }
             }
         }
-        Command::Context { name } => {
-            let context = bb::context(name.as_deref())?;
-            if args.json {
-                println!("{}", serde_json::to_string(&context)?);
-            } else {
-                match context {
-                    bb::Context::Root { namespaces } => {
-                        for ns in namespaces {
-                            println!("open.{ns}");
-                        }
-                    }
-                    bb::Context::Catalog { namespaces } => {
-                        for (ns, tables) in namespaces {
-                            for table in tables {
-                                println!("open.{ns}.{table}");
-                            }
-                        }
-                    }
-                    bb::Context::Namespace {
-                        name,
-                        source,
-                        interpretation,
-                        tables,
-                    } => {
-                        println!("{name}");
-                        println!("Source  {}", text(&source));
-                        println!("Interpretation  {}", text(&interpretation));
-                        for table in tables.keys() {
-                            println!("{name}.{table}");
-                        }
-                    }
-                    bb::Context::Table {
-                        name,
-                        source,
-                        interpretation,
-                        details,
-                    } => {
-                        println!("{name}");
-                        println!("Source  {}", text(&source));
-                        println!("Interpretation  {}", text(&interpretation));
-                        if let Value::Object(fields) = details {
-                            for (key, value) in fields {
-                                println!("{}  {}", text(&Value::String(key)), text(&value));
-                            }
-                        }
-                    }
+        bb::Context::Namespace {
+            name,
+            source,
+            interpretation,
+            tables,
+        } => {
+            println!("{name}");
+            println!("Source  {}", text(&source));
+            println!("Interpretation  {}", text(&interpretation));
+            for table in tables.keys() {
+                println!("{name}.{table}");
+            }
+        }
+        bb::Context::Table {
+            name,
+            source,
+            interpretation,
+            details,
+        } => {
+            println!("{name}");
+            println!("Source  {}", text(&source));
+            println!("Interpretation  {}", text(&interpretation));
+            if let Value::Object(fields) = details {
+                for (key, value) in fields {
+                    println!("{}  {}", text(&Value::String(key)), text(&value));
                 }
             }
         }
@@ -179,7 +158,12 @@ fn run(args: Args) -> Result<(), Box<dyn Error>> {
 }
 
 fn main() -> ExitCode {
-    match run(Args::parse()) {
+    let args = Args::parse();
+    let result = match args.command {
+        Command::Query { sql } => print_query(&sql, args.json),
+        Command::Context { name } => print_context(name.as_deref(), args.json),
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("bb: {e}");

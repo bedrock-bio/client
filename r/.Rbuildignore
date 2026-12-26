@@ -1,5 +1,4 @@
 ^LICENSE\.md$
-^cran-comments\.md$
 ^\.lintr$
 ^\.ruff_cache$
 ^src/rust/target$

@@ -4,31 +4,9 @@ use std::sync::Mutex;
 
 static DATABASE: Mutex<Option<Connection>> = Mutex::new(None);
 
-fn initialize() -> Result<Connection, Error> {
-    let db = Connection::open_in_memory().map_err(|_| Error::Initialization)?;
-    db.execute_batch(&attachment::extensions())
-        .map_err(|_| Error::Extension)?;
-    db.execute_batch(&attachment::open_sql())
-        .map_err(|e| classify(e, Error::Network))?;
-    Ok(db)
-}
-
-fn connection() -> Result<Connection, Error> {
-    let mut guard = DATABASE.lock().map_err(|_| Error::Initialization)?;
-    let db = match guard.as_ref() {
-        Some(db) => db,
-        None => guard.insert(initialize()?),
-    };
-    db.try_clone().map_err(|_| Error::Initialization)
-}
-
 fn classify(e: duckdb::Error, fallback: Error) -> Error {
     let msg = e.to_string();
-    // DuckDB embeds request URLs and SQL literals in diagnostics. Expose
-    // categories only, never the source message or credential-bearing SQL.
     if msg.starts_with("Catalog Error: Table with name") {
-        // A miss triggers a namespace lookup unsupported by the Worker.
-        // DuckDB 2.0.1 caches that 404 even for valid sibling tables.
         if fallback == Error::Sql
             && msg.contains("because schema")
             && let Ok(mut db) = DATABASE.lock()
@@ -48,8 +26,6 @@ fn classify(e: duckdb::Error, fallback: Error) -> Error {
     fallback
 }
 
-// DuckDB stores the active result in the statement. Keep its connection
-// stable until the statement is released, including on early drop.
 self_cell::self_cell! {
     struct Cursor {
         owner: Connection,
@@ -58,7 +34,6 @@ self_cell::self_cell! {
     }
 }
 
-/// A fallible Arrow batch iterator. Consume on the creating thread.
 #[must_use]
 pub struct QueryResult {
     pub schema: SchemaRef,
@@ -77,13 +52,16 @@ impl Iterator for QueryResult {
     type Item = Result<RecordBatch, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        // Same fetch path as duckdb::ArrowStream, without borrowing a local statement.
-        let step = self.cursor.as_ref()?.borrow_dependent().step();
-        match step {
+        let cursor = self.cursor.as_ref()?;
+        match cursor.borrow_dependent().step() {
             Ok(Some(array)) => Some(Ok(RecordBatch::from(&array))),
-            end => {
+            Ok(None) => {
                 self.cursor = None;
-                end.err().map(|e| Err(classify(e, Error::Sql)))
+                None
+            }
+            Err(error) => {
+                self.cursor = None;
+                Some(Err(classify(error, Error::Sql)))
             }
         }
     }
@@ -91,15 +69,28 @@ impl Iterator for QueryResult {
 
 impl std::iter::FusedIterator for QueryResult {}
 
-/// Run one trusted analytical SELECT locally. SQL can read local resources.
-/// Both starting the query and fetching individual batches can fail.
 pub fn query(sql: &str) -> Result<QueryResult, Error> {
-    execute(connection()?, sql)
+    let db = {
+        let mut root = DATABASE.lock().map_err(|_| Error::Initialization)?;
+        let db = match root.as_ref() {
+            Some(db) => db,
+            None => {
+                let db = Connection::open_in_memory().map_err(|_| Error::Initialization)?;
+                let [extensions, attach] = attachment::setup_sql();
+                db.execute_batch(&extensions)
+                    .map_err(|_| Error::Extension)?;
+                db.execute_batch(&attach)
+                    .map_err(|e| classify(e, Error::Network))?;
+                root.insert(db)
+            }
+        };
+        db.try_clone().map_err(|_| Error::Initialization)?
+    };
+    execute(db, sql)
 }
 
 fn execute(db: Connection, sql: &str) -> Result<QueryResult, Error> {
     let cursor = Cursor::try_new(db, |db| {
-        // Direct prepare can execute earlier statements in a script.
         let mut stmt = db.prepare("FROM query(?)")?;
         let _ = stmt.stream_arrow([sql])?;
         Ok(stmt)
